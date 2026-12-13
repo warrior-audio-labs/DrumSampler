@@ -1,0 +1,26 @@
+{
+  "slug": "DrumSampler",
+  "name": "Drum Sampler",
+  "version": "2.0.0",
+  "license": "GPL-3.0-or-later",
+  "brand": "Warrior Audio Labs",
+  "author": "Warrior Audio Labs",
+  "authorEmail": "",
+  "authorUrl": "https://github.com/warrior-audio-labs",
+  "pluginUrl": "https://github.com/warrior-audio-labs/DrumSampler",
+  "manualUrl": "https://github.com/warrior-audio-labs/DrumSampler",
+  "sourceUrl": "https://github.com/warrior-audio-labs/DrumSampler",
+  "donateUrl": "",
+  "changelogUrl": "",
+  "modules": [
+    {
+      "slug": "DrumSampler",
+      "name": "Drum Sampler",
+      "description": "8-slot drum sampler with per-slot triggers, pitch, modulation CV, loop/choke, time stretch, and stereo mix output.",
+      "tags": [
+        "Sampler",
+        "Drum"
+      ]
+    }
+  ]
+}
