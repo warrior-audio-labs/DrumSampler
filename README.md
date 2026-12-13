@@ -1,10 +1,6 @@
 # Drum Sampler
 
-<!-- OWNER DESCRIPTION TEXT GOES HERE: the module owner will type/paste the
-     description of what this module is. The agent replaces this comment block
-     with that verbatim text. Everything below is written by the agent. -->
-
-_Placeholder — module description to be supplied by the owner._
+This is a drum sampler plug-in for VCV rack. It allows you to load in and play drum samples accessibly.. It is meant to be paired with a companion sequencer. As well as trigger inputs, it also has volt-per-octave inputs. I made this plug-in because I wanted to do drums excessively, but didn't have a way of doing them. So I made this. It was vibe-coded with AI, open code specifically. I am not a software developer and i do not claim to be. If you are a user, then feel free to enjoy this plugin, and if you notice any bugs or errors, please report them. If you are a developer and feel that you can make a meaningful improvement or contribution to this plugin, then please feel free to submit that contribution for review.
 
 An accessible 8-slot drum sampler for VCV Rack, built RackAccess-first. Each
 slot has its own trigger, pitch knob plus volt-per-octave input, decay,
