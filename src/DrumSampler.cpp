@@ -399,7 +399,7 @@ struct DrumSamplerWidget : ModuleWidget {
 				std::free(pathC);
 				module->loadSlot(slot, path);
 			}));
-			menu->addChild(createMenuItem(string::f("Slot %02d: Paste from Finder", i + 1), "", [=]() {
+			menu->addChild(createMenuItem(string::f("Slot %02d: Paste file path from clipboard", i + 1), "", [=]() {
 				std::string path = getClipboardFilePath();
 				if (!path.empty()) {
 					module->loadSlot(slot, path);

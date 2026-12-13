@@ -34,8 +34,7 @@ Matching CV inputs per slot: **Trigger**, **V/Oct**, **Decay CV**,
 
 **Loading samples:** open the module context menu — **Slot 01–08: Load
 sample…** opens a file picker, **Clear sample** unloads. On macOS,
-**Paste from Finder** loads a file copied in Finder (this convenience is
-macOS-only; use Load sample on Windows/Linux). On macOS, sample decoding uses
+**Paste file path from clipboard** loads a file path copied in your file manager (Finder on macOS, Explorer/file lists on Windows, copied URI/path on Linux where xclip or wl-paste is available). On macOS, sample decoding uses
 AudioToolbox (many formats); on Windows/Linux, WAV decoding uses the bundled
 dr_wav loader.
 
