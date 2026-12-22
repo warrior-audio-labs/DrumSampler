@@ -2,8 +2,42 @@
 #include "Sample.hpp"
 #include "ClipboardPath.hpp"
 #include <osdialog.h>
+#include <patch.hpp>
 #include <thread>
 #include <atomic>
+#include <fstream>
+#include <cstdint>
+#include <cstdio>
+
+static std::string dsBasename(const std::string& path) {
+	std::size_t slash = path.find_last_of("/\\");
+	return (slash == std::string::npos) ? path : path.substr(slash + 1);
+}
+static bool dsFileExists(const std::string& path) { return !path.empty() && system::isFile(path); }
+static uint64_t dsFnv1a64(const std::string& s) {
+	uint64_t h = 1469598103934665603ULL;
+	for (unsigned char c : s) { h ^= (uint64_t)c; h *= 1099511628211ULL; }
+	return h;
+}
+static std::string dsShortHash(const std::string& s) {
+	char buf[16]; std::snprintf(buf, sizeof(buf), "%06x", (unsigned) (dsFnv1a64(s) & 0xFFFFFFULL)); return std::string(buf);
+}
+static bool dsCopyFile(const std::string& src, const std::string& dst) {
+	if (src.empty() || dst.empty() || src == dst) return false;
+	std::ifstream in(src, std::ios::binary);
+	if (!in) return false;
+	std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+	if (!out) return false;
+	char buf[32768];
+	while (in) { in.read(buf, sizeof(buf)); std::streamsize n = in.gcount(); if (n > 0) { out.write(buf, n); if (!out) return false; } }
+	out.flush(); return (bool) out;
+}
+static std::string dsPatchDir() {
+	if (!APP || !APP->patch) return std::string();
+	std::string patchPath = APP->patch->path;
+	if (patchPath.empty()) return std::string();
+	return system::getDirectory(patchPath);
+}
 
 struct DrumSampler : Module {
 	static constexpr int NUM_SLOTS = 8;
@@ -59,6 +93,8 @@ struct DrumSampler : Module {
 	};
 
 	SlotState slots[NUM_SLOTS];
+	std::string samplePaths[NUM_SLOTS];
+	std::string sampleRelativePaths[NUM_SLOTS];
 	std::mutex sampleMutex;
 	DrumSampler() {
 		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
@@ -92,18 +128,13 @@ struct DrumSampler : Module {
 	}
 
 	void loadSlot(int slot, const std::string& path) {
-		FILE* f = std::fopen("/tmp/warrior-paste-debug.log", "a");
-		if (f) { std::fprintf(f, "loadSlot: slot=%d path=%s\n", slot, path.c_str()); std::fclose(f); }
 		auto buf = SampleBuffer::load(path);
-		if (f) { /* no */ }
-		{
-			FILE* f2 = std::fopen("/tmp/warrior-paste-debug.log", "a");
-			if (f2) { std::fprintf(f2, "loadSlot: buf=%p loaded=%d frames=%zu\n", (void*)buf.get(), buf? (int)buf->loaded():-1, buf? buf->frames():0); std::fclose(f2); }
-		}
 		if (!buf || !buf->loaded()) return; // don't wipe existing sample on failed load
 		std::lock_guard<std::mutex> lock(sampleMutex);
 		if (slot < 0 || slot >= NUM_SLOTS) return;
 		slots[slot].buffer = buf;
+		samplePaths[slot] = buf->path.empty() ? path : buf->path;
+		sampleRelativePaths[slot].clear(); // refreshed on save when patch path is known
 		slots[slot].playing = false;
 		slots[slot].phase = 0.0;
 		slots[slot].grainPhase = 0.0;
@@ -116,6 +147,8 @@ struct DrumSampler : Module {
 		std::lock_guard<std::mutex> lock(sampleMutex);
 		if (slot < 0 || slot >= NUM_SLOTS) return;
 		slots[slot].buffer.reset();
+		samplePaths[slot].clear();
+		sampleRelativePaths[slot].clear();
 		slots[slot].playing = false;
 		slots[slot].phase = 0.0;
 		slots[slot].grainPhase = 0.0;
@@ -294,17 +327,84 @@ struct DrumSampler : Module {
 		outputs[MIX_RIGHT_OUTPUT].setVoltage(clamp(outMixR * 5.f, -10.f, 10.f));
 	}
 
+	void ensurePortableSamplePathsForSave() {
+		const std::string patchDir = dsPatchDir();
+		if (patchDir.empty()) return;
+		const std::string samplesDir = system::join(patchDir, "Samples");
+		system::createDirectories(samplesDir);
+		for (int i = 0; i < NUM_SLOTS; i++) {
+			std::shared_ptr<SampleBuffer> buffer;
+			std::string absPath;
+			std::string relPath;
+			{
+				std::lock_guard<std::mutex> lock(sampleMutex);
+				buffer = slots[i].buffer;
+				absPath = samplePaths[i];
+				relPath = sampleRelativePaths[i];
+			}
+			std::string source = absPath;
+			if (buffer && buffer->loaded() && !buffer->path.empty()) source = buffer->path;
+			if (source.empty() && !relPath.empty()) {
+				std::string resolved = system::join(patchDir, relPath);
+				if (dsFileExists(resolved)) source = resolved;
+			}
+			if (source.empty()) continue;
+			std::string samplesPrefix = samplesDir + "/";
+			if (source.rfind(samplesPrefix, 0) == 0) {
+				std::lock_guard<std::mutex> lock(sampleMutex);
+				sampleRelativePaths[i] = std::string("Samples/") + source.substr(samplesPrefix.size());
+				if (samplePaths[i].empty()) samplePaths[i] = source;
+				continue;
+			}
+			if (!dsFileExists(source)) {
+				std::lock_guard<std::mutex> lock(sampleMutex);
+				if (samplePaths[i].empty()) samplePaths[i] = source;
+				continue;
+			}
+			std::string base = dsBasename(source);
+			if (base.empty()) base = string::f("slot_%02d.wav", i + 1);
+			std::string destBase = base;
+			std::string dest = system::join(samplesDir, destBase);
+			if (dsFileExists(dest) && dest != source) {
+				std::size_t dot = base.find_last_of('.');
+				std::string stem = (dot == std::string::npos) ? base : base.substr(0, dot);
+				std::string ext = (dot == std::string::npos) ? std::string() : base.substr(dot);
+				destBase = stem + "__" + dsShortHash(source) + ext;
+				dest = system::join(samplesDir, destBase);
+				if (dsFileExists(dest) && dest != source) {
+					destBase = stem + "__" + dsShortHash(source) + string::f("_s%02d", i + 1) + ext;
+					dest = system::join(samplesDir, destBase);
+				}
+			}
+			bool ok = dsFileExists(dest) || dsCopyFile(source, dest);
+			std::lock_guard<std::mutex> lock(sampleMutex);
+			if (ok) {
+				sampleRelativePaths[i] = std::string("Samples/") + destBase;
+				if (samplePaths[i].empty()) samplePaths[i] = source;
+			} else {
+				if (samplePaths[i].empty()) samplePaths[i] = source;
+			}
+		}
+	}
+
 	json_t* dataToJson() override {
+		ensurePortableSamplePathsForSave();
 		json_t* rootJ = json_object();
 		json_t* slotsJ = json_array();
 		for (int i = 0; i < NUM_SLOTS; i++) {
 			json_t* sJ = json_object();
 			std::shared_ptr<SampleBuffer> buffer;
+			std::string absPath;
+			std::string relPath;
 			{
 				std::lock_guard<std::mutex> lock(sampleMutex);
 				buffer = slots[i].buffer;
+				absPath = samplePaths[i];
+				relPath = sampleRelativePaths[i];
 			}
-			json_object_set_new(sJ, "path", buffer ? json_string(buffer->path.c_str()) : json_null());
+			const std::string& pathToSave = !absPath.empty() ? absPath : (buffer ? buffer->path : std::string());
+			json_object_set_new(sJ, "path", pathToSave.empty() ? json_null() : json_string(pathToSave.c_str()));
+			json_object_set_new(sJ, "relativePath", relPath.empty() ? json_string("") : json_string(relPath.c_str()));
 			json_array_append_new(slotsJ, sJ);
 		}
 		json_object_set_new(rootJ, "slots", slotsJ);
@@ -316,19 +416,46 @@ struct DrumSampler : Module {
 		json_t* slotsJ = json_object_get(rootJ, "slots");
 		if (!slotsJ || !json_is_array(slotsJ)) return;
 		size_t n = std::min((size_t)NUM_SLOTS, json_array_size(slotsJ));
+		const std::string patchDir = dsPatchDir();
 		for (size_t i = 0; i < n; i++) {
 			json_t* sJ = json_array_get(slotsJ, i);
 			if (!sJ) continue;
+			std::string absPath;
+			std::string relPath;
 			json_t* pathJ = json_object_get(sJ, "path");
 			if (pathJ && json_is_string(pathJ)) {
-				const char* path = json_string_value(pathJ);
-				if (path && *path) {
-					auto buf = SampleBuffer::load(path);
+				const char* pth = json_string_value(pathJ);
+				if (pth && *pth) absPath = pth;
+			}
+			json_t* relJ = json_object_get(sJ, "relativePath");
+			if (relJ && json_is_string(relJ)) {
+				const char* rp = json_string_value(relJ);
+				if (rp && *rp) relPath = rp;
+			}
+			{
+				std::lock_guard<std::mutex> lock(sampleMutex);
+				samplePaths[i] = absPath;
+				sampleRelativePaths[i] = relPath;
+			}
+			std::vector<std::string> candidates;
+			if (!relPath.empty() && !patchDir.empty()) candidates.push_back(system::join(patchDir, relPath));
+			if (!absPath.empty()) candidates.push_back(absPath);
+			for (size_t ci = 0; ci < candidates.size(); ci++) {
+				const std::string& cand = candidates[ci];
+				if (cand.empty()) continue;
+				bool dup = false;
+				for (size_t cj = 0; cj < ci; cj++) { if (candidates[cj] == cand) { dup = true; break; } }
+				if (dup) continue;
+				auto buf = SampleBuffer::load(cand);
+				if (buf && buf->loaded()) {
 					std::lock_guard<std::mutex> lock(sampleMutex);
 					slots[i].buffer = buf;
 					slots[i].playing = false;
 					slots[i].phase = 0.0;
 					slots[i].env = 0.f;
+					samplePaths[i] = absPath.empty() ? buf->path : absPath;
+					sampleRelativePaths[i] = relPath;
+					break;
 				}
 			}
 		}
