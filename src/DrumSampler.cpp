@@ -9,6 +9,24 @@
 #include <cstdint>
 #include <cstdio>
 
+// Standard module-menu shortcut fallback for keyboard/RackAccess users.
+// RackAccess normally handles Command+Enter (Control+Enter on macOS); if its
+// key hook is inactive or throws while building a menu, Rack's own key
+// dispatch reaches the module widget and opens the same context menu.
+static bool warriorIsModuleMenuKey(int key, int mods, int action) {
+	if (action != GLFW_PRESS || (key != GLFW_KEY_ENTER && key != GLFW_KEY_KP_ENTER))
+		return false;
+	int m = mods & RACK_MOD_MASK;
+	if (m == RACK_MOD_CTRL)
+		return true;
+#if defined ARCH_MAC
+	if (m == GLFW_MOD_CONTROL)
+		return true;
+#endif
+	return false;
+}
+
+
 static std::string dsBasename(const std::string& path) {
 	std::size_t slash = path.find_last_of("/\\");
 	return (slash == std::string::npos) ? path : path.substr(slash + 1);
@@ -504,7 +522,25 @@ struct DrumSamplerWidget : ModuleWidget {
 		addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(160.f, 118.f)), module, DrumSampler::MIX_RIGHT_OUTPUT));
 	}
 
-	void appendContextMenu(Menu* menu) override {
+		void onSelectKey(const SelectKeyEvent& e) override {
+		if (warriorIsModuleMenuKey(e.key, e.mods, e.action)) {
+			createContextMenu();
+			e.consume(this);
+			return;
+		}
+		ModuleWidget::onSelectKey(e);
+	}
+	void onHoverKey(const HoverKeyEvent& e) override {
+		if (warriorIsModuleMenuKey(e.key, e.mods, e.action)) {
+			createContextMenu();
+			e.consume(this);
+			return;
+		}
+		ModuleWidget::onHoverKey(e);
+	}
+
+void appendContextMenu(Menu* menu) override {
+	try {
 		DrumSampler* module = dynamic_cast<DrumSampler*>(this->module);
 		if (!module) return;
 		menu->addChild(new MenuSeparator);
@@ -543,7 +579,10 @@ struct DrumSamplerWidget : ModuleWidget {
 				module->clearSlot(slot);
 			}));
 		}
+		} catch (...) {
+		// Never throw into Rack menu building (RackAccess catches exceptions).
 	}
+}
 };
 
 Model* modelDrumSampler = createModel<DrumSampler, DrumSamplerWidget>("DrumSampler");
